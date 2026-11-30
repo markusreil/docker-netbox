@@ -1,0 +1,32 @@
+# Shared-proxy ingress overlay: joins the caddy stack's ingress network and
+# lets caddy-docker-proxy generate the site from these labels.
+# Select it in .env via COMPOSE_FILE=compose.yml:compose.proxy.yml.
+services:
+  netbox:
+    environment:
+      # Behind the TLS proxy the browser's Origin is https://<host>; NetBox
+      # validates it against this list.
+      CSRF_TRUSTED_ORIGINS: https://${NETBOX_HOSTNAME:?Set NETBOX_HOSTNAME in .env}
+    labels:
+      # Site hostname; without caddy.* labels no site is generated.
+      caddy: ${NETBOX_HOSTNAME:?Set NETBOX_HOSTNAME in .env}
+      caddy.reverse_proxy: "{{upstreams 8080}}"
+      caddy.encode: gzip
+      # Internal CA, the LAN default. For a public name remove this label so
+      # Caddy uses ACME, and set ACME_EMAIL on the caddy stack.
+      caddy.tls: ${NETBOX_TLS:-internal}
+      # Homepage dashboard opt-in, independent of ingress.
+      homepage.group: Infrastructure
+      homepage.name: NetBox
+      homepage.icon: netbox.svg
+      homepage.href: https://${NETBOX_HOSTNAME:?Set NETBOX_HOSTNAME in .env}/
+      homepage.description: Network source of truth
+    networks:
+      - web-proxy
+
+networks:
+  # Owned by the caddy stack; must already exist. caddy-docker-proxy only sees
+  # containers attached to a network it is itself on.
+  web-proxy:
+    external: true
+    name: ${WEB_PROXY_NETWORK:-web-proxy}

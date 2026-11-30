@@ -1,0 +1,19 @@
+# Local configuration and secrets
+.env
+.env.*
+
+# Deployment-rendered overlays (Ansible)
+compose.*.generated.yml
+
+# Robot Framework test artifacts
+test/out/
+test/.venv/
+
+# Bootstrap DB fixture (large, tied to the pinned image; regenerate locally)
+test/fixtures/db-seed/*.dump
+
+# Backups, logs, editor noise
+backups/
+*.log
+.idea/
+.vscode/

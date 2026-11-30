@@ -1,0 +1,8 @@
+# Local/dev ingress overlay: publishes NetBox on the loopback interface only.
+# Select it in .env via COMPOSE_FILE=compose.yml:compose.dev.yml.
+services:
+  netbox:
+    ports:
+      # Loopback by default; set NETBOX_BIND_ADDR=0.0.0.0 to expose on the LAN.
+      # published    container
+      - "${NETBOX_BIND_ADDR:-127.0.0.1}:${NETBOX_HTTP_PORT:-8000}:8080"

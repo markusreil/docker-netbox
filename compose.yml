@@ -1,0 +1,176 @@
+# NetBox stack; project-specific notes in README.md.
+# Conventions: docker-compose-guidelines.md (docker-compose skill).
+# The base file publishes no ports; ingress is an overlay (compose.dev.yml or
+# compose.proxy.yml) selected through COMPOSE_FILE in .env.
+name: ${COMPOSE_PROJECT_NAME:-netbox}
+
+x-defaults: &defaults
+  restart: unless-stopped
+  logging:
+    driver: json-file
+    options:
+      max-size: "10m"
+      max-file: "3"
+
+# Web and worker share image, environment, volumes and the database contract.
+x-netbox: &netbox
+  <<: *defaults
+  # NetBox 4.7.6, netbox-docker 5.1.2. Both parts are pinned: the image
+  # carries netbox-docker's configuration.py and startup scripts, which must
+  # match the NetBox release.
+  image: netboxcommunity/netbox:v4.7.6-5.1.2
+  # Upstream contract: the image runs as `netbox` with the root group so the
+  # reports/scripts volumes stay group-writable.
+  user: "netbox:root"
+  environment:
+    TZ: ${TZ:-UTC}
+    # Required secrets. The image refuses to start without SECRET_KEY; the
+    # pepper is what API token hashes are keyed with, so keep it stable once
+    # tokens exist.
+    SECRET_KEY: ${SECRET_KEY:?Set SECRET_KEY in .env (50+ random characters)}
+    API_TOKEN_PEPPER_1: ${API_TOKEN_PEPPER_1:?Set API_TOKEN_PEPPER_1 in .env (50+ random characters, stable)}
+    DB_HOST: postgres
+    DB_NAME: ${DB_NAME:-netbox}
+    DB_USER: ${DB_USER:-netbox}
+    DB_PASSWORD: ${DB_PASSWORD:?Set DB_PASSWORD in .env}
+    REDIS_HOST: redis
+    REDIS_PASSWORD: ${REDIS_PASSWORD:?Set REDIS_PASSWORD in .env}
+    REDIS_CACHE_HOST: redis-cache
+    REDIS_CACHE_PASSWORD: ${REDIS_CACHE_PASSWORD:?Set REDIS_CACHE_PASSWORD in .env}
+    # NetBox denies writes for hosts not listed here. `*` is the image
+    # default; tighten it to the served name once the deployment is stable.
+    ALLOWED_HOSTS: ${ALLOWED_HOSTS:-*}
+    # Granian web workers (image default 4). Only the web container's launch
+    # script reads it; the worker ignores it. Each worker imports the NetBox
+    # app on boot, so fewer means faster start and less RAM.
+    GRANIAN_WORKERS: ${GRANIAN_WORKERS:-4}
+    # First-start admin bootstrap is off by default; see README "Superuser".
+    # Set SKIP_SUPERUSER=false plus SUPERUSER_PASSWORD to bootstrap instead of
+    # running manage.py createsuperuser.
+    SKIP_SUPERUSER: ${SKIP_SUPERUSER:-true}
+    SUPERUSER_NAME: ${SUPERUSER_NAME:-admin}
+    SUPERUSER_EMAIL: ${SUPERUSER_EMAIL:-admin@example.com}
+    SUPERUSER_PASSWORD: ${SUPERUSER_PASSWORD:-}
+  depends_on:
+    postgres:
+      condition: service_healthy
+    redis:
+      condition: service_healthy
+    redis-cache:
+      condition: service_healthy
+  volumes:
+    # Uploaded attachments (image attachments, custom scripts output, etc.).
+    - netbox-media:/opt/netbox/netbox/media
+    # Local reports and custom scripts: code/data written from the UI or by
+    # the operator into the running container. Named volumes, not host paths.
+    - netbox-reports:/opt/netbox/netbox/reports
+    - netbox-scripts:/opt/netbox/netbox/scripts
+  networks:
+    # default: egress for release checks, webhooks, outbound integrations.
+    # backend: database and caches, no internet.
+    - default
+    - backend
+
+services:
+  netbox:
+    <<: *netbox
+    healthcheck:
+      # Image script: curl the login page on GRANIAN_PORT (8080).
+      # First start applies the whole migration set (known to take many
+      # minutes) plus tracing and search reindex. start_period only delays
+      # failure accounting; the HTTP check itself is unchanged. Raise it on
+      # slower storage.
+      test: ["CMD", "/opt/netbox/health.sh"]
+      start_period: 900s
+      # Probe quickly while starting, then settle on `interval`.
+      start_interval: 2s
+      interval: 15s
+      timeout: 3s
+  netbox-worker:
+    <<: *netbox
+    command:
+      - /opt/netbox/venv/bin/python
+      - /opt/netbox/netbox/manage.py
+      - rqworker
+    depends_on:
+      netbox:
+        condition: service_healthy
+    healthcheck:
+      # Upstream mechanism check: the queue worker process must exist.
+      test: ["CMD-SHELL", "ps -aux | grep -v grep | grep -q rqworker"]
+      start_period: 20s
+      start_interval: 2s
+      interval: 15s
+      timeout: 3s
+
+  postgres:
+    <<: *defaults
+    # Paired with the NetBox image by netbox-docker 5.1.2.
+    image: postgres:18-alpine
+    environment:
+      TZ: ${TZ:-UTC}
+      POSTGRES_DB: ${DB_NAME:-netbox}
+      POSTGRES_USER: ${DB_USER:-netbox}
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?Set DB_PASSWORD in .env}
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -q -t 2 -d $$POSTGRES_DB -U $$POSTGRES_USER"]
+      start_period: 20s
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    volumes:
+      # postgres:18 keeps PGDATA below /var/lib/postgresql and declares that
+      # directory as the volume root; a major-version upgrade moves it.
+      - netbox-postgres:/var/lib/postgresql
+    networks:
+      - backend
+
+  redis:
+    <<: *defaults
+    image: valkey/valkey:9.1-alpine
+    environment:
+      TZ: ${TZ:-UTC}
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?Set REDIS_PASSWORD in .env}
+    # Task queue (RQ): append-only so queued jobs survive a restart.
+    command: ["sh", "-c", "valkey-server --appendonly yes --requirepass $$REDIS_PASSWORD"]
+    healthcheck:
+      test: ["CMD-SHELL", "[ $$(valkey-cli --pass \"$${REDIS_PASSWORD}\" ping) = 'PONG' ]"]
+      start_period: 5s
+      interval: 1s
+      timeout: 3s
+      retries: 5
+    volumes:
+      - netbox-redis:/data
+    networks:
+      - backend
+
+  redis-cache:
+    <<: *defaults
+    image: valkey/valkey:9.1-alpine
+    environment:
+      TZ: ${TZ:-UTC}
+      REDIS_PASSWORD: ${REDIS_CACHE_PASSWORD:?Set REDIS_CACHE_PASSWORD in .env}
+    # Cache only: no append-only file, no volume. Data is disposable and is
+    # rebuilt from netbox after a restart.
+    command: ["sh", "-c", "valkey-server --requirepass $$REDIS_PASSWORD"]
+    healthcheck:
+      test: ["CMD-SHELL", "[ $$(valkey-cli --pass \"$${REDIS_PASSWORD}\" ping) = 'PONG' ]"]
+      start_period: 5s
+      interval: 1s
+      timeout: 3s
+      retries: 5
+    networks:
+      - backend
+
+volumes:
+  netbox-media:
+  netbox-reports:
+  netbox-scripts:
+  netbox-postgres:
+  netbox-redis:
+
+networks:
+  default:
+  # Database/cache segment: internal means no route to the internet.
+  backend:
+    internal: true
