@@ -43,6 +43,7 @@ route to the internet.
 | `compose.yml` | Base stack: app, worker, database, queue, cache; no published ports |
 | `compose.dev.yml` | Local/dev ingress overlay: loopback publish `:8080` |
 | `compose.proxy.yml` | Shared-proxy overlay: joins `web-proxy`, caddy/homepage labels |
+| `compose.backup.yml` | Backup overlay: kopia agent plus Postgres dump sidecar (opt-in) |
 | `env.example` | Documented template; copy to `.env` |
 | `test/` | Robot suites; reports in `test/out`, venv in `test/.venv` (both gitignored) |
 | volumes | `netbox-media`, `netbox-reports`, `netbox-scripts`, `netbox-postgres`, `netbox-redis` |
@@ -81,6 +82,27 @@ The project name is the collision key for containers, networks and the
 `<project>_*` volumes. If an older stack with the same project name is still
 running, stop it before the first start; named volumes are reused, so the
 database and uploads carry over.
+
+## Backups
+
+Opt-in via `compose.backup.yml` (add it to `COMPOSE_FILE`):
+
+```sh
+COMPOSE_FILE=compose.yml:compose.backup.yml
+```
+
+Requires a running kopia server cluster (see
+https://github.com/markusreil/kopia-backup) that owns the shared
+`kopia-backup` network. The overlay runs:
+
+- `db-export` — periodic `pg_dump` into the `netbox-db-dump` volume
+  (one file, overwritten each run; versioning comes from Kopia).
+- `kopia-agent` — snapshots the labeled volumes (`netbox-media`,
+  `netbox-reports`, `netbox-scripts`, `netbox-db-dump`) to the server.
+
+Volumes opt in through labels on `netbox` (`backup.<id>.enabled: "true"`).
+Provision the `root@<KOPIA_CLIENT_HOST>` user on the server before the first
+snapshot.
 
 ## Ingress
 

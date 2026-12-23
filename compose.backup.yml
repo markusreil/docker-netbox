@@ -1,0 +1,87 @@
+# Backup overlay: joins the shared kopia-backup network and runs the
+# per-cluster kopia agent plus a Postgres dump sidecar. Enable through
+# COMPOSE_FILE in .env, e.g.
+#   COMPOSE_FILE=compose.yml:compose.backup.yml
+# The kopia server cluster must be running first (it owns kopia-backup).
+name: ${COMPOSE_PROJECT_NAME:-netbox}
+
+x-defaults: &defaults
+  restart: unless-stopped
+  logging:
+    driver: json-file
+    options:
+      max-size: "10m"
+      max-file: "3"
+
+services:
+  # Periodic consistent-ish Postgres dump into a named volume. Kopia
+  # snapshots that volume (not the live data directory). Overwrites one
+  # file so the volume stays small; versioning comes from Kopia.
+  db-export:
+    <<: *defaults
+    image: postgres:18-alpine
+    environment:
+      TZ: ${TZ:-UTC}
+      PGHOST: postgres
+      PGDATABASE: ${DB_NAME:-netbox}
+      PGUSER: ${DB_USER:-netbox}
+      PGPASSWORD: ${DB_PASSWORD:?Set DB_PASSWORD in .env}
+      DUMP_INTERVAL_SECONDS: ${DB_DUMP_INTERVAL_SECONDS:-86400}
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        set -eu
+        while true; do
+          pg_dump --format=custom --file=/backup/netbox.dump
+          echo "dumped $(date -Iseconds)"
+          sleep "$${DUMP_INTERVAL_SECONDS}"
+        done
+    volumes:
+      - netbox-db-dump:/backup
+    networks:
+      - backend
+    labels:
+      backup.netbox-db-dump.enabled: "true"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "test -s /backup/netbox.dump"]
+      start_period: 120s
+      interval: 60s
+      timeout: 5s
+      retries: 3
+
+  kopia-agent:
+    image: mreil/kopia-agent:${KOPIA_AGENT_VERSION:-0.1.0}
+    hostname: ${KOPIA_CLIENT_HOST:-netbox}
+    restart: unless-stopped
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+    environment:
+      DOCKER_HOST: unix:///tmp/docker.sock
+      KOPIA_SERVER_URL: ${KOPIA_SERVER_URL:?Set KOPIA_SERVER_URL in .env}
+      KOPIA_SERVER_FINGERPRINT: ${KOPIA_SERVER_FINGERPRINT:-}
+      KOPIA_CLIENT_PASSWORD: ${KOPIA_CLIENT_PASSWORD:?Set KOPIA_CLIENT_PASSWORD in .env}
+      AGENT_SCHEDULE: ${AGENT_SCHEDULE:-@daily}
+    volumes:
+      - /var/run/docker.sock:/tmp/docker.sock:rw
+      - kopia-agent-state:/state
+      - netbox-media:/mnt/netbox-media:ro
+      - netbox-reports:/mnt/netbox-reports:ro
+      - netbox-scripts:/mnt/netbox-scripts:ro
+      - netbox-db-dump:/mnt/netbox-db-dump:ro
+    networks:
+      - kopia-backup
+
+volumes:
+  netbox-db-dump:
+  kopia-agent-state:
+
+networks:
+  kopia-backup:
+    name: ${KOPIA_NETWORK:-kopia-backup}
+    external: true
