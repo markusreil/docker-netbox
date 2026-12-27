@@ -76,10 +76,11 @@ services:
     <<: *netbox
     labels:
       # Kopia backup opt-in (see compose.backup.yml): each named volume
-      # mounted by this service is snapshotted by the backup agent.
-      backup.netbox-media.enabled: "true"
-      backup.netbox-reports.enabled: "true"
-      backup.netbox-scripts.enabled: "true"
+      # mounted by this service is snapshotted by the backup agent. Label
+      # ids use the runtime (project-prefixed) volume names.
+      backup.${COMPOSE_PROJECT_NAME:-netbox}_netbox-media.enabled: "true"
+      backup.${COMPOSE_PROJECT_NAME:-netbox}_netbox-reports.enabled: "true"
+      backup.${COMPOSE_PROJECT_NAME:-netbox}_netbox-scripts.enabled: "true"
     healthcheck:
       # Image script: curl the login page on GRANIAN_PORT (8080).
       # First start applies the whole migration set (known to take many

@@ -41,7 +41,7 @@ services:
     networks:
       - backend
     labels:
-      backup.netbox-db-dump.enabled: "true"
+      backup.${COMPOSE_PROJECT_NAME:-netbox}_netbox-db-dump.enabled: "true"
     depends_on:
       postgres:
         condition: service_healthy
@@ -70,10 +70,10 @@ services:
     volumes:
       - /var/run/docker.sock:/tmp/docker.sock:rw
       - kopia-agent-state:/state
-      - netbox-media:/mnt/netbox-media:ro
-      - netbox-reports:/mnt/netbox-reports:ro
-      - netbox-scripts:/mnt/netbox-scripts:ro
-      - netbox-db-dump:/mnt/netbox-db-dump:ro
+      - netbox-media:/mnt/${COMPOSE_PROJECT_NAME:-netbox}_netbox-media:ro
+      - netbox-reports:/mnt/${COMPOSE_PROJECT_NAME:-netbox}_netbox-reports:ro
+      - netbox-scripts:/mnt/${COMPOSE_PROJECT_NAME:-netbox}_netbox-scripts:ro
+      - netbox-db-dump:/mnt/${COMPOSE_PROJECT_NAME:-netbox}_netbox-db-dump:ro
     # No shared network: the agent reaches the server through
     # KOPIA_SERVER_URL (public/proxy endpoint) over the default network.
 
