@@ -41,7 +41,7 @@ services:
     networks:
       - backend
     labels:
-      backup.${COMPOSE_PROJECT_NAME:-netbox}_netbox-db-dump.enabled: "true"
+      backup.backup.enabled: "true"
     depends_on:
       postgres:
         condition: service_healthy
