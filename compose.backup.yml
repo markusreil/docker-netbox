@@ -1,8 +1,7 @@
-# Backup overlay: joins the shared kopia-backup network and runs the
-# per-cluster kopia agent plus a Postgres dump sidecar. Enable through
-# COMPOSE_FILE in .env, e.g.
+# Backup overlay: runs the per-cluster kopia agent plus a Postgres dump
+# sidecar. Enable through COMPOSE_FILE in .env, e.g.
 #   COMPOSE_FILE=compose.yml:compose.backup.yml
-# The kopia server cluster must be running first (it owns kopia-backup).
+# The kopia server must be reachable through KOPIA_SERVER_URL first.
 name: ${COMPOSE_PROJECT_NAME:-netbox}
 
 x-defaults: &defaults
@@ -41,7 +40,7 @@ services:
     networks:
       - backend
     labels:
-      backup.backup.enabled: "true"
+      backup.netbox-db-dump.enabled: "true"
     depends_on:
       postgres:
         condition: service_healthy
@@ -53,7 +52,7 @@ services:
       retries: 3
 
   kopia-agent:
-    image: mreil/kopia-agent:${KOPIA_AGENT_VERSION:-0.1.0}
+    image: mreil/kopia-agent:${KOPIA_AGENT_VERSION:-0.3.0}
     hostname: ${KOPIA_CLIENT_HOST:-netbox}
     restart: unless-stopped
     logging:
@@ -70,10 +69,10 @@ services:
     volumes:
       - /var/run/docker.sock:/tmp/docker.sock:rw
       - kopia-agent-state:/state
-      - netbox-media:/mnt/${COMPOSE_PROJECT_NAME:-netbox}_netbox-media:ro
-      - netbox-reports:/mnt/${COMPOSE_PROJECT_NAME:-netbox}_netbox-reports:ro
-      - netbox-scripts:/mnt/${COMPOSE_PROJECT_NAME:-netbox}_netbox-scripts:ro
-      - netbox-db-dump:/mnt/${COMPOSE_PROJECT_NAME:-netbox}_netbox-db-dump:ro
+      - netbox-media:/agent/netbox-media:ro
+      - netbox-reports:/agent/netbox-reports:ro
+      - netbox-scripts:/agent/netbox-scripts:ro
+      - netbox-db-dump:/agent/netbox-db-dump:ro
     # No shared network: the agent reaches the server through
     # KOPIA_SERVER_URL (public/proxy endpoint) over the default network.
 
