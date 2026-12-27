@@ -74,14 +74,9 @@ services:
       - netbox-reports:/mnt/netbox-reports:ro
       - netbox-scripts:/mnt/netbox-scripts:ro
       - netbox-db-dump:/mnt/netbox-db-dump:ro
-    networks:
-      - kopia-backup
+    # No shared network: the agent reaches the server through
+    # KOPIA_SERVER_URL (public/proxy endpoint) over the default network.
 
 volumes:
   netbox-db-dump:
   kopia-agent-state:
-
-networks:
-  kopia-backup:
-    name: ${KOPIA_NETWORK:-kopia-backup}
-    external: true

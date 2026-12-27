@@ -92,8 +92,9 @@ COMPOSE_FILE=compose.yml:compose.backup.yml
 ```
 
 Requires a running kopia server cluster (see
-https://github.com/markusreil/kopia-backup) that owns the shared
-`kopia-backup` network. The overlay runs:
+https://github.com/markusreil/kopia-backup). The agent reaches it through
+`KOPIA_SERVER_URL` (public/proxy endpoint) over the default network, so no
+shared backup network is needed. The overlay runs:
 
 - `db-export` — periodic `pg_dump` into the `netbox-db-dump` volume
   (one file, overwritten each run; versioning comes from Kopia).
